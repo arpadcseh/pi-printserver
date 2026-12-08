@@ -1,0 +1,94 @@
+#!/bin/sh
+# {{ ansible_managed }}
+#
+# Recover the network when NetworkManager has given up on it.
+#
+# Why this exists: a 4-way-handshake abort -- wpa_supplicant logs
+# "WPA: IE in 3/4 msg does not match with IE in Beacon/ProbeResp" followed by
+# reason=17 -- makes NetworkManager treat the failure as a bad passphrase. It
+# moves the device to need-auth, finds no agent on a headless box, logs
+# "no secrets: No agents were available for this request", and marks the
+# profile failed. It then never retries. The host stays up and healthy but is
+# unreachable until somebody power-cycles it; observed here for up to nine days.
+#
+# connection.autoconnect-retries does NOT cover this: the no-secrets state
+# blocks autoconnect regardless of the counter. Only an explicit activation
+# clears it, which is what this script does.
+#
+# Escalation, counted in consecutive failed checks:
+#   {{ printserver_net_watchdog_reconnect_after }}  explicit `nmcli connection up`
+#   {{ printserver_net_watchdog_restart_nm_after }}  restart NetworkManager
+#   {{ printserver_net_watchdog_reboot_after }}  reboot, gated against boot loops
+
+set -u
+
+CONN="{{ printserver_net_watchdog_connection }}"
+IFACE="{{ printserver_wifi_interface }}"
+STATE_DIR="/var/lib/net-watchdog"
+FAIL_FILE="$STATE_DIR/failures"
+REBOOT_FILE="$STATE_DIR/last-reboot"
+
+T_RECONNECT={{ printserver_net_watchdog_reconnect_after }}
+T_RESTART_NM={{ printserver_net_watchdog_restart_nm_after }}
+T_REBOOT={{ printserver_net_watchdog_reboot_after }}
+
+MIN_UPTIME={{ printserver_net_watchdog_min_uptime }}
+MIN_REBOOT_GAP={{ printserver_net_watchdog_min_reboot_gap }}
+
+mkdir -p "$STATE_DIR"
+
+read_count() {
+    _v=$(cat "$1" 2>/dev/null || echo 0)
+    case "$_v" in ''|*[!0-9]*) _v=0 ;; esac
+    echo "$_v"
+}
+
+# Fall back to the first configured wifi profile. Works while the link is down,
+# which `--active` would not.
+if [ -z "$CONN" ]; then
+    CONN=$(nmcli -t -g NAME,TYPE connection show 2>/dev/null \
+           | awk -F: '$2 == "802-11-wireless" { print $1; exit }')
+fi
+
+fails=$(read_count "$FAIL_FILE")
+gw=$(ip route show default 2>/dev/null | awk '/default/ { print $3; exit }')
+
+# No default route is itself the failure mode: when NM gives up it tears the
+# route down, so an empty $gw must count as a failed check, not a skip.
+if [ -n "$gw" ] && ping -c 2 -W 3 "$gw" >/dev/null 2>&1; then
+    [ "$fails" -gt 0 ] && logger -t net-watchdog "link recovered (gateway $gw) after $fails failed checks"
+    echo 0 > "$FAIL_FILE"
+    exit 0
+fi
+
+fails=$((fails + 1))
+echo "$fails" > "$FAIL_FILE"
+logger -t net-watchdog "check failed ($fails), gateway=${gw:-none}"
+
+if [ "$fails" -ge "$T_REBOOT" ]; then
+    now=$(date +%s)
+    up=$(awk '{ print int($1) }' /proc/uptime)
+    last=$(read_count "$REBOOT_FILE")
+    # Two guards, so an outage upstream cannot turn into a reboot loop.
+    if [ "$up" -lt "$MIN_UPTIME" ]; then
+        logger -t net-watchdog "reboot held: uptime ${up}s below ${MIN_UPTIME}s"
+    elif [ "$((now - last))" -lt "$MIN_REBOOT_GAP" ]; then
+        logger -t net-watchdog "reboot held: last reboot $((now - last))s ago"
+    else
+        logger -t net-watchdog "still down after $fails checks - rebooting"
+        echo "$now" > "$REBOOT_FILE"
+        echo 0 > "$FAIL_FILE"
+        sync
+        systemctl reboot
+    fi
+elif [ "$fails" -eq "$T_RESTART_NM" ]; then
+    # -eq, not -ge: restart once at the threshold, then fall back to retrying
+    # the activation each minute rather than restarting NM every minute.
+    logger -t net-watchdog "restarting NetworkManager"
+    systemctl restart NetworkManager
+elif [ "$fails" -ge "$T_RECONNECT" ]; then
+    logger -t net-watchdog "activating ${CONN:-<no wifi profile found>}"
+    nmcli connection up "$CONN" >/dev/null 2>&1 || nmcli device connect "$IFACE" >/dev/null 2>&1
+fi
+
+exit 0

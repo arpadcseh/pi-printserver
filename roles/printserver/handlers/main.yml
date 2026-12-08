@@ -11,3 +11,10 @@
     state: restarted
     daemon_reload: true
   listen: Restart wifi-powersave-off
+
+- name: Restart net-watchdog timer
+  ansible.builtin.systemd:
+    name: net-watchdog.timer
+    state: restarted
+    daemon_reload: true
+  listen: Restart net-watchdog timer

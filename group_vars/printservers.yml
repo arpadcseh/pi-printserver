@@ -12,7 +12,7 @@
 #
 # printserver_print_defaults:
 #   PageSize: A4
-#   Resolution: 600dpi          # 600 = lighter and faster; 1200 = denser
+#   Resolution: 600dpi          # do NOT use 1200dpi - it prints at 2x scale
 #   brlaserEconomode: "True"    # toner save
 #   Duplex: DuplexNoTumble      # 2-sided, long edge
 #   MediaType: PLAIN
@@ -29,3 +29,18 @@
 
 # --- Print a test page during the verify stage ------------------------------
 # printserver_test_page: true
+
+# --- Network watchdog -------------------------------------------------------
+# On by default. It exists because NetworkManager permanently gives up on wifi
+# after a failed 4-way handshake (see README, failure #3). Turn it off only on
+# a wired host.
+#
+# printserver_net_watchdog: false
+#
+# Pin the NM profile instead of auto-detecting the first wifi one:
+# printserver_net_watchdog_connection: "netplan-wlan0-MySSID"
+#
+# React faster or slower (consecutive failed 1-minute checks):
+# printserver_net_watchdog_reconnect_after: 3
+# printserver_net_watchdog_restart_nm_after: 6
+# printserver_net_watchdog_reboot_after: 12

@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Recover the network when NetworkManager has given up
+After=network.target NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/net-watchdog.sh

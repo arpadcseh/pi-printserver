@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Run the network watchdog every {{ printserver_net_watchdog_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ printserver_net_watchdog_interval }}
+AccuracySec=10s
+Unit=net-watchdog.service
+
+[Install]
+WantedBy=timers.target

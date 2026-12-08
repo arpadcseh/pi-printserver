@@ -217,3 +217,45 @@
     state: started
     daemon_reload: true
   when: printserver_disable_wifi_powersave
+
+# ===========================================================================
+# Network watchdog -- the thing that stops a one-second wifi glitch from
+# becoming a multi-day outage. See defaults/main.yml for why NM needs it.
+# ===========================================================================
+- name: Install the network watchdog script
+  ansible.builtin.template:
+    src: net-watchdog.sh.j2
+    dest: /usr/local/sbin/net-watchdog.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: printserver_net_watchdog
+
+- name: Install the network watchdog units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - net-watchdog.service
+    - net-watchdog.timer
+  when: printserver_net_watchdog
+  notify: Restart net-watchdog timer
+
+- name: Enable and start the network watchdog timer
+  ansible.builtin.systemd:
+    name: net-watchdog.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: printserver_net_watchdog
+
+- name: Stop and disable the network watchdog when turned off
+  ansible.builtin.systemd:
+    name: net-watchdog.timer
+    enabled: false
+    state: stopped
+  failed_when: false
+  when: not printserver_net_watchdog

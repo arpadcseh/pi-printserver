@@ -37,7 +37,11 @@ printserver_ppd_match: "Brother HL-L2310D series"
 # ---------------------------------------------------------------------------
 printserver_print_defaults:
   PageSize: A4
-  Resolution: 1200dpi        # 600dpi = lighter and faster
+  # Leave this at 600dpi. The PPD offers a "1200HQ" mode, but this printer
+  # family does not render it correctly under brlaser: the page comes out at
+  # roughly 2x scale, with only the top-left quarter of the content on the
+  # sheet. Verified on an HL-L2312D, 2026-10-09.
+  Resolution: 600dpi
   brlaserEconomode: "False"  # "True" = toner save (noticeably lighter)
   Duplex: None               # DuplexNoTumble = 2-sided, long edge
   MediaType: PLAIN
@@ -67,6 +71,37 @@ printserver_admin_user: "{{ ansible_user | default('pi') }}"
 # ---------------------------------------------------------------------------
 printserver_disable_wifi_powersave: true
 printserver_wifi_interface: wlan0
+
+# ---------------------------------------------------------------------------
+# Network watchdog.
+#
+# A failed 4-way handshake (RSN IE mismatch, wpa_supplicant reason=17) makes
+# NetworkManager decide the passphrase is wrong. On a headless box nothing can
+# answer that, so NM marks the profile failed and stops retrying for good --
+# the Pi stays up but unreachable until it is power-cycled. Measured outages
+# here ran from four hours to nine days before this was added.
+#
+# connection.autoconnect-retries does not help: the no-secrets state blocks
+# autoconnect on its own. Only an explicit activation clears it.
+# ---------------------------------------------------------------------------
+printserver_net_watchdog: true
+
+# NM profile to activate. Empty = use the first configured wifi profile,
+# which is what you want unless the host has more than one.
+printserver_net_watchdog_connection: ""
+
+printserver_net_watchdog_interval: 1min
+
+# Escalation thresholds, in consecutive failed checks.
+printserver_net_watchdog_reconnect_after: 3
+printserver_net_watchdog_restart_nm_after: 6
+printserver_net_watchdog_reboot_after: 12
+
+# Reboot guards, in seconds: never reboot within MIN_UPTIME of booting, and
+# never twice within MIN_REBOOT_GAP. Together these stop an upstream outage
+# (router down, ISP down) from turning into a reboot loop.
+printserver_net_watchdog_min_uptime: 600
+printserver_net_watchdog_min_reboot_gap: 3600
 
 # Print a CUPS test page at the end of a run. Off by default: it costs paper.
 printserver_test_page: false
